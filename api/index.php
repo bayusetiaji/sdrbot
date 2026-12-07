@@ -327,11 +327,53 @@ if ($path === "/chat") {
     ]);
 }
 
+// POST /topics
+if ($path === "/topics") {
+    if ($method !== "POST") {
+        json_out(405, ["ok" => false, "error" => "Method tidak diizinkan. Gunakan POST."]);
+    }
+
+    $apiKey = get_api_key_header();
+    if ($apiKey === "") {
+        json_out(401, [
+            "ok" => false,
+            "error" => "API key wajib diisi pada header X-API-KEY.",
+        ]);
+    }
+
+    $client = find_client_by_api_key($pdo, $apiKey);
+    if (!$client) {
+        json_out(401, ["ok" => false, "error" => "API key tidak valid."]);
+    }
+
+    $stmt = $pdo->query("SELECT id, topic FROM topics ORDER BY id ASC");
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $topics = [];
+    foreach ($rows as $row) {
+        $topics[] = [
+            "id" => (int)$row["id"],
+            "topic" => (string)$row["topic"],
+        ];
+    }
+
+    json_out(200, [
+        "ok" => true,
+        "timestamp" => date("Y-m-d H:i:s"),
+        "client" => [
+            "id" => (int)$client["id"],
+            "name" => $client["name"],
+        ],
+        "topics" => $topics,
+    ]);
+}
+
 json_out(404, [
     "ok" => false,
     "error" => "Endpoint tidak ditemukan.",
     "available_endpoints" => [
         "GET /" => "Health check database",
         "POST /chat" => "Chat endpoint (header X-API-KEY, body: input, topics_id[])",
+        "POST /topics" => "Daftar topik (header X-API-KEY)",
     ],
 ]);

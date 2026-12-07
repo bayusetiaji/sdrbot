@@ -5,6 +5,7 @@ Dokumentasi API chatbot SDRBot (`api/index.php`).
 API ini menyediakan:
 - Health check koneksi/statistik database chat.
 - Endpoint chat yang mencocokkan input user dengan topik aktif, mengembalikan respons bot, dan menyimpan percakapan ke `chat_log`.
+- Endpoint daftar topik yang tersedia di tabel `topics`.
 
 ## Menjalankan Server (Lokal)
 
@@ -35,7 +36,8 @@ Jika API key kosong/tidak valid, API mengembalikan `401`.
 ## Format Request
 
 - `GET /` tidak membutuhkan body.
-- `POST /chat` mendukung:
+- `POST /chat` dan `POST /topics` memerlukan header `X-API-KEY`.
+- `POST /chat` mendukung body:
   - JSON (`Content-Type: application/json`)
   - Form-encoded (`application/x-www-form-urlencoded`)
   - Form data (`multipart/form-data`)
