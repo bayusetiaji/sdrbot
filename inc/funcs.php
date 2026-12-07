@@ -2,7 +2,7 @@
 
 // normalize
 // membuang spasi ekstra dan tanda baca
-function normalize($input): string {
+function normalize(string $input): string {
 	$clean = trim(strtolower($input));
 	$clean = preg_replace("/\s+/", "", $clean);
 	$clean = str_replace(['.', ',', '?', '!'], '', $clean);
@@ -11,7 +11,7 @@ function normalize($input): string {
 
 // view_all_inputs
 // menampilkan semua input berdasar topics_id
-function view_all_inputs($pdo, $topics_id) {
+function view_all_inputs(PDO $pdo, int $topics_id) {
     $stmt = $pdo->prepare("SELECT * FROM chat_inputs WHERE topics_id = :tid");
     $stmt->execute([
         ":tid" => $topics_id
@@ -25,7 +25,7 @@ function view_all_inputs($pdo, $topics_id) {
 // score_dump
 // menampilkan semua skor kemiripan dari input user terhadap chat_inputs.input
 // berdasar topics_id
-function score_dump($pdo, $input, $topics_id) {
+function score_dump(PDO $pdo, string $input, int $topics_id) {
 	$stmt = $pdo->prepare("SELECT * FROM chat_inputs WHERE topics_id = :tid");
     $stmt->execute([
         ":tid" => $topics_id
@@ -42,7 +42,7 @@ function score_dump($pdo, $input, $topics_id) {
 
 // get_max_id
 // mendapatkan chat_inputs.id yang paling mirip dengan input dari user
-function get_max_id($pdo, $input, $topics_id): int {
+function get_max_id(PDO $pdo, string $input, int $topics_id): int {
     $id_max = 1;
     $sim_prec = 0;
     $sim_prec_max = 0;
@@ -66,7 +66,7 @@ function get_max_id($pdo, $input, $topics_id): int {
 
 // function get_all_responses
 // mengambil semua response berdasar input yang sesuai
-function get_all_responses($pdo, $inputs_id): array {
+function get_all_responses(PDO $pdo, string $inputs_id): array {
     $rows = array();
     $stmt = $pdo->prepare("SELECT response FROM chat_responses WHERE chat_inputs_id = :input_id");
     $stmt->execute([
@@ -83,7 +83,7 @@ function get_all_responses($pdo, $inputs_id): array {
 // get_response
 // mendapat respon dari input user.
 // respon dipilih secara acak dari kumpulan respon yang ada
-function get_response($pdo, $input, $topics_id): string {
+function get_response(PDO $pdo, string $input, int $topics_id): string {
     $max_id = get_max_id($pdo, $input, $topics_id);
     $responses = get_all_responses($pdo, $max_id);
     $response = ":none:";
