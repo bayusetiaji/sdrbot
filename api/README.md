@@ -31,7 +31,12 @@ Kirim API key melalui header:
 X-API-KEY: <api_key>
 ```
 
-Jika API key kosong/tidak valid, API mengembalikan `401`.
+Validasi yang dilakukan:
+- API key kosong/tidak ditemukan: `401`
+- API key ditemukan tetapi `active = 0`: `403`
+- API key aktif (`active = 1`): request diizinkan, dan kolom `hit` pada tabel `clients` dinaikkan 1 setiap request yang memakai API key.
+
+Nilai `hit` terbaru dikembalikan pada `client.hit`.
 
 ## Format Request
 

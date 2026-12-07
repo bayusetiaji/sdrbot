@@ -126,11 +126,33 @@ function get_api_key_header(): string {
     return "";
 }
 
-function find_client_by_api_key(PDO $pdo, string $apiKey): ?array {
-    $stmt = $pdo->prepare("SELECT id, name, email FROM clients WHERE api_key = :api_key LIMIT 1");
+function authenticate_client(PDO $pdo, string $apiKey): array {
+    $stmt = $pdo->prepare("SELECT id, name, email, active, hit FROM clients WHERE api_key = :api_key LIMIT 1");
     $stmt->execute([":api_key" => $apiKey]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    return $row ?: null;
+
+    if (!$row) {
+        json_out(401, ["ok" => false, "error" => "API key tidak valid."]);
+    }
+
+    if ((int)$row["active"] !== 1) {
+        json_out(403, ["ok" => false, "error" => "API key tidak aktif."]);
+    }
+
+    $update = $pdo->prepare("UPDATE clients SET hit = hit + 1 WHERE id = :id");
+    $update->execute([":id" => $row["id"]]);
+
+    $hitStmt = $pdo->prepare("SELECT hit FROM clients WHERE id = :id LIMIT 1");
+    $hitStmt->execute([":id" => $row["id"]]);
+    $newHit = $hitStmt->fetchColumn();
+
+    return [
+        "id" => (int)$row["id"],
+        "name" => (string)$row["name"],
+        "email" => (string)$row["email"],
+        "active" => (int)$row["active"],
+        "hit" => (int)$newHit,
+    ];
 }
 
 function request_path(): string {
@@ -239,10 +261,7 @@ if ($path === "/chat") {
         ]);
     }
 
-    $client = find_client_by_api_key($pdo, $apiKey);
-    if (!$client) {
-        json_out(401, ["ok" => false, "error" => "API key tidak valid."]);
-    }
+    $client = authenticate_client($pdo, $apiKey);
 
     $input = request_string("input");
     if ($input === "") {
@@ -313,6 +332,7 @@ if ($path === "/chat") {
         "client" => [
             "id" => (int)$client["id"],
             "name" => $client["name"],
+            "hit" => (int)$client["hit"],
         ],
         "input" => $input,
         "response" => $responseText,
@@ -341,10 +361,7 @@ if ($path === "/topics") {
         ]);
     }
 
-    $client = find_client_by_api_key($pdo, $apiKey);
-    if (!$client) {
-        json_out(401, ["ok" => false, "error" => "API key tidak valid."]);
-    }
+    $client = authenticate_client($pdo, $apiKey);
 
     $stmt = $pdo->query("SELECT id, topic FROM topics ORDER BY id ASC");
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -363,6 +380,7 @@ if ($path === "/topics") {
         "client" => [
             "id" => (int)$client["id"],
             "name" => $client["name"],
+            "hit" => (int)$client["hit"],
         ],
         "topics" => $topics,
     ]);
