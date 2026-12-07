@@ -955,3 +955,79 @@ button.small {
 @media (max-width: 900px) {
     .expert-layout { grid-template-columns: 1fr; }
 }
+
+/* Clients */
+.checkbox-field {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    cursor: pointer;
+    line-height: 1.4;
+}
+
+.checkbox-field input {
+    margin-top: 2px;
+    accent-color: var(--brand);
+    flex: 0 0 auto;
+}
+
+.api-key-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+
+.api-key {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: #3d5533;
+    background: #f1f5ec;
+    border: 1px solid #dde6d7;
+    border-radius: 7px;
+    padding: 3px 7px;
+}
+
+.link-copy {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--brand);
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+}
+
+.link-copy:hover {
+    text-decoration: underline;
+}
+
+.status-pill {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.status-pill.on {
+    background: #e6f4e9;
+    color: #2c6b41;
+    border: 1px solid #c8e3cf;
+}
+
+.status-pill.off {
+    background: #f4eeee;
+    color: #a13d3d;
+    border: 1px solid #e7cccc;
+}
+
+.hit-count {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: #3d5533;
+}

@@ -486,6 +486,179 @@ if ($user && $page === "experts" && $allowed) {
     }
 }
 
+$clientNotice = "";
+$clientError = "";
+$clientSearch = "";
+$clientList = [];
+$clientForm = ["id" => 0, "name" => "", "email" => "", "active" => 1, "api_key" => ""];
+$clientEditMode = false;
+
+if ($user && $page === "clients" && $allowed) {
+    $clientSearch = trim((string)($_GET["q"] ?? ""));
+
+    $msg = (string)($_GET["msg"] ?? "");
+    if ($msg === "created") {
+        $clientNotice = "Klien berhasil ditambahkan. API key sudah dibuat otomatis.";
+    } elseif ($msg === "updated") {
+        $clientNotice = "Data klien berhasil diperbarui.";
+    } elseif ($msg === "regenerated") {
+        $clientNotice = "API key klien berhasil dibuat ulang.";
+    } elseif ($msg === "deleted") {
+        $clientNotice = "Klien berhasil dihapus.";
+    }
+
+    $clientEditId = (int)($_GET["edit"] ?? 0);
+
+    if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST") {
+        verify_csrf();
+        $action = (string)($_POST["action"] ?? "");
+
+        if ($action === "create" || $action === "update") {
+            $id = (int)($_POST["id"] ?? 0);
+            $name = trim((string)($_POST["name"] ?? ""));
+            $email = strtolower(trim((string)($_POST["email"] ?? "")));
+            $active = isset($_POST["active"]) ? 1 : 0;
+            $regenerate = isset($_POST["regenerate_key"]);
+
+            $clientForm = [
+                "id" => $id,
+                "name" => $name,
+                "email" => $email,
+                "active" => $active,
+                "api_key" => "",
+            ];
+            $clientEditMode = $id > 0;
+
+            if ($action === "update" && $id > 0) {
+                $stmt = $pdo->prepare("SELECT api_key FROM clients WHERE id = :id LIMIT 1");
+                $stmt->execute([":id" => $id]);
+                $clientForm["api_key"] = (string)($stmt->fetchColumn() ?: "");
+            }
+
+            if ($action === "update" && $id <= 0) {
+                $clientError = "Klien yang akan diubah tidak ditemukan.";
+            } elseif ($name === "" || mb_strlen($name) > 100) {
+                $clientError = "Nama klien wajib diisi (maksimal 100 karakter).";
+            } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 50) {
+                $clientError = "Email tidak valid (maksimal 50 karakter).";
+            }
+
+            if ($clientError === "") {
+                $stmt = $pdo->prepare(
+                    "SELECT id FROM clients
+                     WHERE (LOWER(name) = LOWER(:name) OR LOWER(email) = LOWER(:email))
+                       AND id <> :id
+                     LIMIT 1"
+                );
+                $stmt->execute([
+                    ":name" => $name,
+                    ":email" => $email,
+                    ":id" => $id,
+                ]);
+                if ($stmt->fetchColumn()) {
+                    $clientError = "Nama atau email klien sudah digunakan.";
+                }
+            }
+
+            if ($clientError === "") {
+                try {
+                    if ($action === "create") {
+                        $stmt = $pdo->prepare(
+                            "INSERT INTO clients (name, email, api_key, active)
+                             VALUES (:name, :email, :api_key, :active)"
+                        );
+                        $stmt->execute([
+                            ":name" => $name,
+                            ":email" => $email,
+                            ":api_key" => bin2hex(random_bytes(32)),
+                            ":active" => $active,
+                        ]);
+                        redirect(app_url("index.php?page=clients&msg=created"));
+                    }
+
+                    $stmt = $pdo->prepare("SELECT id FROM clients WHERE id = :id LIMIT 1");
+                    $stmt->execute([":id" => $id]);
+                    if (!$stmt->fetchColumn()) {
+                        $clientError = "Klien tidak ditemukan.";
+                    } elseif ($regenerate) {
+                        $stmt = $pdo->prepare(
+                            "UPDATE clients
+                             SET name = :name, email = :email, active = :active, api_key = :api_key
+                             WHERE id = :id"
+                        );
+                        $stmt->execute([
+                            ":name" => $name,
+                            ":email" => $email,
+                            ":active" => $active,
+                            ":api_key" => bin2hex(random_bytes(32)),
+                            ":id" => $id,
+                        ]);
+                        redirect(app_url("index.php?page=clients&msg=regenerated"));
+                    } else {
+                        $stmt = $pdo->prepare(
+                            "UPDATE clients
+                             SET name = :name, email = :email, active = :active
+                             WHERE id = :id"
+                        );
+                        $stmt->execute([
+                            ":name" => $name,
+                            ":email" => $email,
+                            ":active" => $active,
+                            ":id" => $id,
+                        ]);
+                        redirect(app_url("index.php?page=clients&msg=updated"));
+                    }
+                } catch (PDOException $e) {
+                    $clientError = "Gagal menyimpan klien. Pastikan nama dan email belum digunakan.";
+                }
+            }
+        } elseif ($action === "delete") {
+            $id = (int)($_POST["id"] ?? 0);
+            $stmt = $pdo->prepare("SELECT id FROM clients WHERE id = :id LIMIT 1");
+            $stmt->execute([":id" => $id]);
+
+            if (!$stmt->fetchColumn()) {
+                $clientError = "Klien tidak ditemukan.";
+            } else {
+                $stmt = $pdo->prepare("DELETE FROM clients WHERE id = :id");
+                $stmt->execute([":id" => $id]);
+                redirect(app_url("index.php?page=clients&msg=deleted"));
+            }
+        } else {
+            $clientError = "Aksi tidak dikenal.";
+        }
+    } elseif ($clientEditId > 0) {
+        $stmt = $pdo->prepare("SELECT id, name, email, api_key, active FROM clients WHERE id = :id LIMIT 1");
+        $stmt->execute([":id" => $clientEditId]);
+        $editClient = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($editClient) {
+            $clientForm = [
+                "id" => (int)$editClient["id"],
+                "name" => (string)$editClient["name"],
+                "email" => (string)$editClient["email"],
+                "active" => (int)$editClient["active"],
+                "api_key" => (string)$editClient["api_key"],
+            ];
+            $clientEditMode = true;
+        } else {
+            $clientError = "Klien tidak ditemukan.";
+        }
+    }
+
+    $sql = "SELECT id, name, email, api_key, active, hit, created_at FROM clients";
+    $params = [];
+    if ($clientSearch !== "") {
+        $sql .= " WHERE (LOWER(name) LIKE :q OR LOWER(email) LIKE :q)";
+        $params[":q"] = "%" . strtolower($clientSearch) . "%";
+    }
+    $sql .= " ORDER BY id DESC";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $clientList = $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
 function dashboard_stats(PDO $pdo, array $user): array {
     if (has_role($user, ["adm"])) {
         return [
@@ -958,6 +1131,141 @@ $stats = $user ? dashboard_stats($pdo, $user) : [];
                                             </div>
                                         </form>
                                     <?php endif; ?>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    </section>
+                <?php elseif ($page === "clients"): ?>
+                    <section class="panel content-card">
+                        <div class="card-head">
+                            <h2>Daftar Klien API</h2>
+                            <p>Kelola klien pengakses API. API key dibuat otomatis, dan hanya klien <strong>aktif</strong> yang boleh mengakses API.</p>
+                        </div>
+
+                        <?php if ($clientNotice !== ""): ?>
+                            <div class="alert success content-alert"><?php echo h($clientNotice); ?></div>
+                        <?php endif; ?>
+
+                        <?php if ($clientError !== ""): ?>
+                            <div class="alert error content-alert"><?php echo h($clientError); ?></div>
+                        <?php endif; ?>
+
+                        <div class="user-layout">
+                            <div class="user-form-panel">
+                                <h3><?php echo $clientEditMode ? "Edit Klien" : "Tambah Klien"; ?></h3>
+                                <p class="hint"><?php echo $clientEditMode ? "Perbarui data klien atau buat ulang API key." : "API key akan dibuat otomatis setelah klien disimpan."; ?></p>
+
+                                <form method="post" action="<?php echo h(app_url("index.php?page=clients")); ?>" class="admin-form">
+                                    <?php echo csrf_field(); ?>
+                                    <input type="hidden" name="action" value="<?php echo $clientEditMode ? "update" : "create"; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int)$clientForm["id"]; ?>">
+
+                                    <label class="field">
+                                        <span>Nama Klien</span>
+                                        <input type="text" name="name" maxlength="100" required value="<?php echo h($clientForm["name"]); ?>" placeholder="mis. yipsip">
+                                    </label>
+
+                                    <label class="field">
+                                        <span>Email</span>
+                                        <input type="email" name="email" maxlength="50" required value="<?php echo h($clientForm["email"]); ?>" placeholder="nama@email.com">
+                                    </label>
+
+                                    <?php if ($clientEditMode && $clientForm["api_key"] !== ""): ?>
+                                        <label class="field">
+                                            <span>API Key Saat Ini</span>
+                                            <input type="text" value="<?php echo h($clientForm["api_key"]); ?>" readonly onclick="this.select();">
+                                            <small class="field-note">Klik untuk memilih seluruh key, lalu salin.</small>
+                                        </label>
+                                    <?php endif; ?>
+
+                                    <label class="checkbox-field">
+                                        <input type="checkbox" name="active" value="1" <?php echo (int)$clientForm["active"] === 1 ? "checked" : ""; ?>>
+                                        <span>Klien aktif (diizinkan mengakses API)</span>
+                                    </label>
+
+                                    <?php if ($clientEditMode): ?>
+                                        <label class="checkbox-field">
+                                            <input type="checkbox" name="regenerate_key" value="1">
+                                            <span>Buat ulang API key (key lama tidak berlaku)</span>
+                                        </label>
+                                    <?php endif; ?>
+
+                                    <div class="form-actions">
+                                        <button type="submit"><?php echo $clientEditMode ? "Simpan Perubahan" : "Tambah Klien"; ?></button>
+                                        <?php if ($clientEditMode): ?>
+                                            <a class="button-link secondary" href="index.php?page=clients">Batal</a>
+                                        <?php endif; ?>
+                                    </div>
+                                </form>
+                            </div>
+
+                            <div class="user-list-panel">
+                                <form method="get" action="<?php echo h(app_url("index.php")); ?>" class="list-toolbar">
+                                    <input type="hidden" name="page" value="clients">
+                                    <input type="search" name="q" value="<?php echo h($clientSearch); ?>" placeholder="Cari nama atau email...">
+                                    <button type="submit" class="secondary">Cari</button>
+                                    <?php if ($clientSearch !== ""): ?>
+                                        <a class="toolbar-link" href="index.php?page=clients">Reset</a>
+                                    <?php endif; ?>
+                                    <span class="count-badge"><?php echo count($clientList); ?> klien</span>
+                                </form>
+
+                                <?php if (empty($clientList)): ?>
+                                    <div class="empty-list">
+                                        <strong>Belum ada klien.</strong>
+                                        <span><?php echo $clientSearch !== "" ? "Tidak ada hasil untuk pencarian tersebut." : "Tambahkan klien melalui form di samping."; ?></span>
+                                    </div>
+                                <?php else: ?>
+                                    <div class="table-wrap">
+                                        <table class="data-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Nama</th>
+                                                    <th>Email</th>
+                                                    <th>API Key</th>
+                                                    <th>Status</th>
+                                                    <th>Hit</th>
+                                                    <th>Dibuat</th>
+                                                    <th class="actions-col">Aksi</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <?php foreach ($clientList as $row): ?>
+                                                    <?php
+                                                    $apiKey = (string)$row["api_key"];
+                                                    $apiKeyShort = strlen($apiKey) > 22 ? substr($apiKey, 0, 10) . "…" . substr($apiKey, -6) : $apiKey;
+                                                    $isActive = (int)$row["active"] === 1;
+                                                    ?>
+                                                    <tr>
+                                                        <td><strong><?php echo h((string)$row["name"]); ?></strong></td>
+                                                        <td><?php echo h((string)$row["email"]); ?></td>
+                                                        <td>
+                                                            <div class="api-key-cell">
+                                                                <code class="api-key" title="<?php echo h($apiKey); ?>"><?php echo h($apiKeyShort); ?></code>
+                                                                <button type="button" class="link-copy" onclick="var b=this;navigator.clipboard.writeText('<?php echo h($apiKey); ?>').then(function(){b.textContent='Tersalin';setTimeout(function(){b.textContent='Salin';},1200);});">Salin</button>
+                                                            </div>
+                                                        </td>
+                                                        <td>
+                                                            <span class="status-pill <?php echo $isActive ? "on" : "off"; ?>"><?php echo $isActive ? "Aktif" : "Nonaktif"; ?></span>
+                                                        </td>
+                                                        <td><span class="hit-count"><?php echo (int)$row["hit"]; ?></span></td>
+                                                        <td><?php echo !empty($row["created_at"]) ? h(date("d/m/Y H:i", strtotime((string)$row["created_at"]))) : "-"; ?></td>
+                                                        <td>
+                                                            <div class="row-actions">
+                                                                <a class="action-link" href="index.php?page=clients&amp;edit=<?php echo (int)$row["id"]; ?>">Edit</a>
+                                                                <form method="post" action="<?php echo h(app_url("index.php?page=clients")); ?>" class="inline-form" onsubmit="return confirm('Hapus klien ini? API key-nya tidak akan bisa dipakai lagi.');">
+                                                                    <?php echo csrf_field(); ?>
+                                                                    <input type="hidden" name="action" value="delete">
+                                                                    <input type="hidden" name="id" value="<?php echo (int)$row["id"]; ?>">
+                                                                    <button type="submit" class="link-danger">Hapus</button>
+                                                                </form>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
                                 <?php endif; ?>
                             </div>
                         </div>
