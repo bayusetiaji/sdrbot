@@ -1,8 +1,0 @@
-CREATE TABLE chat_log(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sess_id TEXT,
-    topic VARCHAR(15) NOT NULL,
-    input TEXT NOT NULL,
-    response TEXT NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
