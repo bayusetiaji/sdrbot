@@ -3,4 +3,6 @@ sql/
 test/
 secure-the-db.md
 hybrid-similarity.md
+bibm25-manual.md
+
 
