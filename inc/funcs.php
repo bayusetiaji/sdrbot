@@ -5,6 +5,8 @@ if (basename(__FILE__) === basename($_SERVER["SCRIPT_FILENAME"] ?? "")) {
     exit("Forbidden");
 }
 
+require_once __DIR__ . "/bibm25_funcs.php";
+
 // normalize
 // membuang spasi ekstra dan tanda baca
 function normalize(string $input): string {
@@ -31,42 +33,45 @@ function view_all_inputs(PDO $pdo, int $topics_id) {
 // menampilkan semua skor kemiripan dari input user terhadap chat_inputs.input
 // berdasar topics_id
 function score_dump(PDO $pdo, string $input, int $topics_id) {
-	$stmt = $pdo->prepare("SELECT * FROM chat_inputs WHERE topics_id = :tid");
+    $stmt = $pdo->prepare("SELECT * FROM chat_inputs WHERE topics_id = :tid");
     $stmt->execute([
         ":tid" => $topics_id
     ]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $input = normalize($input);
+    $candidates = array_map(static fn(array $row): string => (string)$row["input"], $rows);
+    $corpus = bibm25_build_corpus($candidates);
 
-    while($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-        $sim_prec = 0;
-        similar_text($input, $row["input"], $sim_prec);
-        echo $input."\t<>\t".$row["input"]."\t".$sim_prec."\n";
+    foreach ($rows as $row) {
+        $score = bibm25_score($input, (string)$row["input"], $corpus);
+        echo $input . "\t<>\t" . $row["input"] . "\t" . round($score, 6) . "\n";
     }
 }
 
 // get_max_id
 // mendapatkan chat_inputs.id yang paling mirip dengan input dari user
 function get_max_id(PDO $pdo, string $input, int $topics_id): int {
-    $id_max = 1;
-    $sim_prec = 0;
-    $sim_prec_max = 0;
-
     $stmt = $pdo->prepare("SELECT id, input FROM chat_inputs WHERE topics_id = :tid");
     $stmt->execute([
         ":tid" => $topics_id
     ]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $input = normalize($input);
-    while($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-        similar_text($input, $row["input"], $sim_prec);
-        if($sim_prec > $sim_prec_max) {
-            $sim_prec_max = $sim_prec;
-            $id_max = $row["id"];
+    $candidates = array_map(static fn(array $row): string => (string)$row["input"], $rows);
+    $corpus = bibm25_build_corpus($candidates);
+
+    $id_max = 1;
+    $best_score = 0.0;
+
+    foreach ($rows as $row) {
+        $score = bibm25_score($input, (string)$row["input"], $corpus);
+        if ($score > $best_score) {
+            $best_score = $score;
+            $id_max = (int)$row["id"];
         }
     }
 
-    return $sim_prec_max < 35.0 ? 1 : $id_max;
+    return $best_score < 0.35 ? 1 : $id_max;
 }
 
 // function get_all_responses
@@ -122,8 +127,11 @@ function get_best_match(PDO $pdo, string $input, array $topicIds): array {
             WHERE ci.topics_id IN ($placeholders)";
     $stmt = $pdo->prepare($sql);
     $stmt->execute($topicIds);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $normalized = normalize($input);
+    $candidates = array_map(static fn(array $row): string => (string)$row["input"], $rows);
+    $corpus = bibm25_build_corpus($candidates);
+
     $best = [
         "input_id" => 1,
         "topic_id" => (int)$topicIds[0],
@@ -131,21 +139,20 @@ function get_best_match(PDO $pdo, string $input, array $topicIds): array {
         "score" => 0.0,
     ];
 
-    while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-        $score = 0.0;
-        similar_text($normalized, $row["input"], $score);
+    foreach ($rows as $row) {
+        $score = bibm25_score($input, (string)$row["input"], $corpus);
         if ($score > $best["score"]) {
             $best = [
                 "input_id" => (int)$row["id"],
                 "topic_id" => (int)$row["topics_id"],
-                "topic" => $row["topic"],
+                "topic" => (string)$row["topic"],
                 "score" => (float)$score,
             ];
         }
     }
 
     // fallback ke wildcard (*) bila skor rendah, prioritaskan wildcard dari topik aktif
-    if ($best["score"] < 35.0) {
+    if ($best["score"] < 0.35) {
         $wild = null;
         $stmtWild = $pdo->prepare(
             "SELECT ci.id, ci.topics_id, t.topic
