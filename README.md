@@ -183,3 +183,4 @@ Tes manual lokal (folder `test/` diabaikan Git) dapat dipakai untuk eksperimen m
 ## Lisensi
 
 Belum ditentukan.
+Sumbawa Digital Ranch (SDR) adalah pengembangan peternakan digital di Sumbawa sebagai kolaborasi antara Universitas Amikom Yogyakarta, STIKOM Bali, dan Universitas Teknologi Sumbawa.
