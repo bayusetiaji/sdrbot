@@ -659,6 +659,341 @@ if ($user && $page === "clients" && $allowed) {
     $clientList = $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
+$knowledgeNotice = "";
+$knowledgeError = "";
+$knowledgeTopics = [];
+$knowledgeTopicId = 0;
+$knowledgeSearch = "";
+$knowledgeInputs = [];
+$knowledgeEditId = 0;
+$knowledgeFormInput = "";
+$knowledgeFormResponses = [""];
+$knowledgeEditInput = null;
+$knowledgeEditResponses = [];
+
+if ($user && $page === "knowledge" && $allowed) {
+    if (has_role($user, ["adm"])) {
+        $knowledgeTopics = $pdo->query("SELECT id, topic FROM topics ORDER BY topic ASC")->fetchAll(PDO::FETCH_ASSOC);
+    } else {
+        $stmt = $pdo->prepare(
+            "SELECT t.id, t.topic
+             FROM topics t
+             JOIN manages m ON m.topics_id = t.id
+             WHERE m.users_id = :id
+             ORDER BY t.topic ASC"
+        );
+        $stmt->execute([":id" => $user["id"]]);
+        $knowledgeTopics = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    $allowedTopicIds = [];
+    foreach ($knowledgeTopics as $topicRow) {
+        $allowedTopicIds[(int)$topicRow["id"]] = true;
+    }
+
+    $requestedTopicId = (int)($_POST["topics_id"] ?? ($_GET["topic"] ?? 0));
+    if ($requestedTopicId > 0 && isset($allowedTopicIds[$requestedTopicId])) {
+        $knowledgeTopicId = $requestedTopicId;
+    } elseif (!empty($knowledgeTopics)) {
+        $knowledgeTopicId = (int)$knowledgeTopics[0]["id"];
+    }
+
+    $knowledgeSearch = trim((string)($_GET["q"] ?? ""));
+
+    $msg = (string)($_GET["msg"] ?? "");
+    if ($msg === "created") {
+        $knowledgeNotice = "Pengetahuan berhasil ditambahkan.";
+    } elseif ($msg === "updated") {
+        $knowledgeNotice = "Pengetahuan berhasil diperbarui.";
+    } elseif ($msg === "deleted") {
+        $knowledgeNotice = "Pengetahuan berhasil dihapus.";
+    }
+
+    $knowledgeEditId = (int)($_GET["edit"] ?? 0);
+
+    if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST") {
+        verify_csrf();
+        $action = (string)($_POST["action"] ?? "");
+
+        $postTopicId = (int)($_POST["topics_id"] ?? 0);
+        $canPostTopic = $postTopicId > 0 && isset($allowedTopicIds[$postTopicId]);
+
+        if (!$canPostTopic) {
+            $knowledgeError = "Topik tidak valid atau Anda tidak memiliki akses ke topik tersebut.";
+        } elseif ($action === "create") {
+            $input = trim((string)($_POST["input"] ?? ""));
+            $rawResponses = $_POST["responses"] ?? [];
+            if (!is_array($rawResponses)) {
+                $rawResponses = [];
+            }
+            $responses = [];
+            foreach ($rawResponses as $rawResponse) {
+                $text = trim((string)$rawResponse);
+                if ($text !== "") {
+                    $responses[] = $text;
+                }
+            }
+
+            $knowledgeFormInput = $input;
+            $knowledgeFormResponses = !empty($responses) ? $responses : [""];
+
+            if ($knowledgeTopicId <= 0) {
+                $knowledgeError = "Pilih topik terlebih dahulu.";
+            } elseif ($input === "" || mb_strlen($input) > 500) {
+                $knowledgeError = "Input wajib diisi (maksimal 500 karakter).";
+            } elseif (empty($responses)) {
+                $knowledgeError = "Minimal satu response harus diisi.";
+            } else {
+                $tooLong = false;
+                foreach ($responses as $text) {
+                    if (mb_strlen($text) > 2000) {
+                        $tooLong = true;
+                        break;
+                    }
+                }
+
+                if ($tooLong) {
+                    $knowledgeError = "Response maksimal 2000 karakter.";
+                } else {
+                    try {
+                        $pdo->beginTransaction();
+
+                        $stmt = $pdo->prepare("INSERT INTO chat_inputs (topics_id, input) VALUES (:topics_id, :input)");
+                        $stmt->execute([
+                            ":topics_id" => $knowledgeTopicId,
+                            ":input" => $input,
+                        ]);
+                        $inputId = (int)$pdo->lastInsertId();
+
+                        $insert = $pdo->prepare("INSERT INTO chat_responses (chat_inputs_id, response) VALUES (:input_id, :response)");
+                        foreach ($responses as $text) {
+                            $insert->execute([
+                                ":input_id" => $inputId,
+                                ":response" => $text,
+                            ]);
+                        }
+
+                        $pdo->commit();
+                        redirect(app_url("index.php?page=knowledge&topic=" . $knowledgeTopicId . "&msg=created"));
+                    } catch (PDOException $e) {
+                        if ($pdo->inTransaction()) {
+                            $pdo->rollBack();
+                        }
+                        $knowledgeError = "Gagal menyimpan pengetahuan. Silakan coba lagi.";
+                    }
+                }
+            }
+        } elseif ($action === "update") {
+            $inputId = (int)($_POST["id"] ?? 0);
+            $input = trim((string)($_POST["input"] ?? ""));
+
+            $stmt = $pdo->prepare("SELECT id, topics_id, input FROM chat_inputs WHERE id = :id AND topics_id = :topics_id LIMIT 1");
+            $stmt->execute([
+                ":id" => $inputId,
+                ":topics_id" => $knowledgeTopicId,
+            ]);
+            $knowledgeEditInput = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+            if (!$knowledgeEditInput) {
+                $knowledgeError = "Pengetahuan tidak ditemukan pada topik ini.";
+            } elseif ($input === "" || mb_strlen($input) > 500) {
+                $knowledgeError = "Input wajib diisi (maksimal 500 karakter).";
+                $knowledgeEditId = $inputId;
+            } else {
+                $rawResponses = $_POST["responses"] ?? [];
+                if (!is_array($rawResponses)) {
+                    $rawResponses = [];
+                }
+                $rawNew = $_POST["new_responses"] ?? [];
+                if (!is_array($rawNew)) {
+                    $rawNew = [];
+                }
+                $deleteIds = $_POST["delete_responses"] ?? [];
+                if (!is_array($deleteIds)) {
+                    $deleteIds = [];
+                }
+                $deleteSet = [];
+                foreach ($deleteIds as $deleteId) {
+                    $deleteSet[(int)$deleteId] = true;
+                }
+
+                $stmt = $pdo->prepare("SELECT id FROM chat_responses WHERE chat_inputs_id = :id");
+                $stmt->execute([":id" => $inputId]);
+                $existingIds = array_map("intval", $stmt->fetchAll(PDO::FETCH_COLUMN));
+
+                $tooLong = false;
+                $updates = [];
+                foreach ($existingIds as $responseId) {
+                    if (isset($deleteSet[$responseId])) {
+                        continue;
+                    }
+                    $text = trim((string)($rawResponses[$responseId] ?? ""));
+                    if ($text === "") {
+                        $deleteSet[$responseId] = true;
+                        continue;
+                    }
+                    if (mb_strlen($text) > 2000) {
+                        $tooLong = true;
+                        break;
+                    }
+                    $updates[$responseId] = $text;
+                }
+
+                $newResponses = [];
+                if (!$tooLong) {
+                    foreach ($rawNew as $rawText) {
+                        $text = trim((string)$rawText);
+                        if ($text === "") {
+                            continue;
+                        }
+                        if (mb_strlen($text) > 2000) {
+                            $tooLong = true;
+                            break;
+                        }
+                        $newResponses[] = $text;
+                    }
+                }
+
+                $remaining = (count($updates) + count($newResponses));
+                if ($tooLong) {
+                    $knowledgeError = "Response maksimal 2000 karakter.";
+                    $knowledgeEditId = $inputId;
+                } elseif ($remaining <= 0) {
+                    $knowledgeError = "Minimal satu response harus tetap ada.";
+                    $knowledgeEditId = $inputId;
+                } else {
+                    try {
+                        $pdo->beginTransaction();
+
+                        $stmt = $pdo->prepare("UPDATE chat_inputs SET input = :input WHERE id = :id");
+                        $stmt->execute([
+                            ":input" => $input,
+                            ":id" => $inputId,
+                        ]);
+
+                        $updateStmt = $pdo->prepare("UPDATE chat_responses SET response = :response WHERE id = :id AND chat_inputs_id = :input_id");
+                        foreach ($updates as $responseId => $text) {
+                            $updateStmt->execute([
+                                ":response" => $text,
+                                ":id" => $responseId,
+                                ":input_id" => $inputId,
+                            ]);
+                        }
+
+                        $deleteStmt = $pdo->prepare("DELETE FROM chat_responses WHERE id = :id AND chat_inputs_id = :input_id");
+                        foreach (array_keys($deleteSet) as $responseId) {
+                            $deleteStmt->execute([
+                                ":id" => $responseId,
+                                ":input_id" => $inputId,
+                            ]);
+                        }
+
+                        if (!empty($newResponses)) {
+                            $insert = $pdo->prepare("INSERT INTO chat_responses (chat_inputs_id, response) VALUES (:input_id, :response)");
+                            foreach ($newResponses as $text) {
+                                $insert->execute([
+                                    ":input_id" => $inputId,
+                                    ":response" => $text,
+                                ]);
+                            }
+                        }
+
+                        $pdo->commit();
+                        redirect(app_url("index.php?page=knowledge&topic=" . $knowledgeTopicId . "&msg=updated"));
+                    } catch (PDOException $e) {
+                        if ($pdo->inTransaction()) {
+                            $pdo->rollBack();
+                        }
+                        $knowledgeError = "Gagal memperbarui pengetahuan. Silakan coba lagi.";
+                        $knowledgeEditId = $inputId;
+                    }
+                }
+            }
+        } elseif ($action === "delete") {
+            $inputId = (int)($_POST["id"] ?? 0);
+
+            $stmt = $pdo->prepare("SELECT id FROM chat_inputs WHERE id = :id AND topics_id = :topics_id LIMIT 1");
+            $stmt->execute([
+                ":id" => $inputId,
+                ":topics_id" => $knowledgeTopicId,
+            ]);
+
+            if (!$stmt->fetchColumn()) {
+                $knowledgeError = "Pengetahuan tidak ditemukan pada topik ini.";
+            } else {
+                try {
+                    $pdo->beginTransaction();
+                    $stmt = $pdo->prepare("DELETE FROM chat_responses WHERE chat_inputs_id = :id");
+                    $stmt->execute([":id" => $inputId]);
+                    $stmt = $pdo->prepare("DELETE FROM chat_inputs WHERE id = :id");
+                    $stmt->execute([":id" => $inputId]);
+                    $pdo->commit();
+                    redirect(app_url("index.php?page=knowledge&topic=" . $knowledgeTopicId . "&msg=deleted"));
+                } catch (PDOException $e) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    $knowledgeError = "Gagal menghapus pengetahuan. Silakan coba lagi.";
+                }
+            }
+        } else {
+            $knowledgeError = "Aksi tidak dikenal.";
+        }
+    }
+
+    if ($knowledgeEditId > 0) {
+        $stmt = $pdo->prepare("SELECT id, topics_id, input FROM chat_inputs WHERE id = :id AND topics_id = :topics_id LIMIT 1");
+        $stmt->execute([
+            ":id" => $knowledgeEditId,
+            ":topics_id" => $knowledgeTopicId,
+        ]);
+        $knowledgeEditInput = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+        if (!$knowledgeEditInput) {
+            $knowledgeError = $knowledgeError !== "" ? $knowledgeError : "Pengetahuan tidak ditemukan pada topik ini.";
+            $knowledgeEditId = 0;
+        } else {
+            $stmt = $pdo->prepare("SELECT id, response FROM chat_responses WHERE chat_inputs_id = :id ORDER BY id ASC");
+            $stmt->execute([":id" => $knowledgeEditId]);
+            $knowledgeEditResponses = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        }
+    }
+
+    if ($knowledgeTopicId > 0) {
+        $sql = "SELECT ci.id AS input_id, ci.input, r.id AS response_id, r.response
+                FROM chat_inputs ci
+                LEFT JOIN chat_responses r ON r.chat_inputs_id = ci.id
+                WHERE ci.topics_id = :tid";
+        $params = [":tid" => $knowledgeTopicId];
+        if ($knowledgeSearch !== "") {
+            $sql .= " AND LOWER(ci.input) LIKE :q";
+            $params[":q"] = "%" . strtolower($knowledgeSearch) . "%";
+        }
+        $sql .= " ORDER BY ci.input ASC, ci.id ASC, r.id ASC";
+
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $inputId = (int)$row["input_id"];
+            if (!isset($knowledgeInputs[$inputId])) {
+                $knowledgeInputs[$inputId] = [
+                    "id" => $inputId,
+                    "input" => (string)$row["input"],
+                    "responses" => [],
+                ];
+            }
+            if ($row["response_id"] !== null) {
+                $knowledgeInputs[$inputId]["responses"][] = [
+                    "id" => (int)$row["response_id"],
+                    "response" => (string)$row["response"],
+                ];
+            }
+        }
+        $knowledgeInputs = array_values($knowledgeInputs);
+    }
+}
+
 function dashboard_stats(PDO $pdo, array $user): array {
     if (has_role($user, ["adm"])) {
         return [
@@ -1269,6 +1604,185 @@ $stats = $user ? dashboard_stats($pdo, $user) : [];
                                 <?php endif; ?>
                             </div>
                         </div>
+                    </section>
+                <?php elseif ($page === "knowledge"): ?>
+                    <section class="panel content-card">
+                        <div class="card-head">
+                            <h2>Pengetahuan Chatbot</h2>
+                            <p>Kelola pasangan input–response per topik. Satu input boleh memiliki banyak response.</p>
+                        </div>
+
+                        <?php if ($knowledgeNotice !== ""): ?>
+                            <div class="alert success content-alert"><?php echo h($knowledgeNotice); ?></div>
+                        <?php endif; ?>
+
+                        <?php if ($knowledgeError !== ""): ?>
+                            <div class="alert error content-alert"><?php echo h($knowledgeError); ?></div>
+                        <?php endif; ?>
+
+                        <?php if (empty($knowledgeTopics)): ?>
+                            <div class="empty-list knowledge-empty">
+                                <strong>Belum ada topik yang bisa dikelola.</strong>
+                                <span><?php echo has_role($user, ["adm"]) ? "Tambahkan topik terlebih dahulu melalui menu Topik." : "Minta administrator memberikan hak akses topik kepada Anda melalui menu Ahli."; ?></span>
+                            </div>
+                        <?php else: ?>
+                            <?php
+                            $knowledgeTotalResponses = 0;
+                            foreach ($knowledgeInputs as $knowledgeItem) {
+                                $knowledgeTotalResponses += count($knowledgeItem["responses"]);
+                            }
+                            $knowledgeIsEdit = $knowledgeEditInput !== null;
+                            ?>
+
+                            <div class="knowledge-toolbar">
+                                <form method="get" action="<?php echo h(app_url("index.php")); ?>" class="list-toolbar">
+                                    <input type="hidden" name="page" value="knowledge">
+                                    <label class="inline-field">
+                                        <span>Topik</span>
+                                        <select name="topic" onchange="this.form.submit()">
+                                            <?php foreach ($knowledgeTopics as $topicRow): ?>
+                                                <option value="<?php echo (int)$topicRow["id"]; ?>" <?php echo (int)$topicRow["id"] === $knowledgeTopicId ? "selected" : ""; ?>><?php echo h((string)$topicRow["topic"]); ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </label>
+                                    <input type="search" name="q" value="<?php echo h($knowledgeSearch); ?>" placeholder="Cari input...">
+                                    <button type="submit" class="secondary">Cari</button>
+                                    <?php if ($knowledgeSearch !== ""): ?>
+                                        <a class="toolbar-link" href="index.php?page=knowledge&amp;topic=<?php echo (int)$knowledgeTopicId; ?>">Reset</a>
+                                    <?php endif; ?>
+                                    <span class="count-badge"><?php echo count($knowledgeInputs); ?> input &middot; <?php echo $knowledgeTotalResponses; ?> response</span>
+                                </form>
+                            </div>
+
+                            <div class="knowledge-layout">
+                                <div class="user-form-panel">
+                                    <h3><?php echo $knowledgeIsEdit ? "Edit Pengetahuan" : "Tambah Pengetahuan"; ?></h3>
+                                    <p class="hint"><?php echo $knowledgeIsEdit ? "Ubah input, perbarui response, atau tambah response baru." : "Isi input dan minimal satu response. Response bisa ditambah lebih dari satu."; ?></p>
+
+                                    <form method="post" action="<?php echo h(app_url("index.php?page=knowledge&topic=" . $knowledgeTopicId)); ?>" class="admin-form">
+                                        <?php echo csrf_field(); ?>
+                                        <input type="hidden" name="action" value="<?php echo $knowledgeIsEdit ? "update" : "create"; ?>">
+                                        <input type="hidden" name="topics_id" value="<?php echo (int)$knowledgeTopicId; ?>">
+                                        <?php if ($knowledgeIsEdit): ?>
+                                            <input type="hidden" name="id" value="<?php echo (int)$knowledgeEditInput["id"]; ?>">
+                                        <?php endif; ?>
+
+                                        <label class="field">
+                                            <span>Input</span>
+                                            <textarea name="input" rows="2" maxlength="500" required placeholder="mis. apa kabar"><?php echo h($knowledgeIsEdit ? (string)$knowledgeEditInput["input"] : $knowledgeFormInput); ?></textarea>
+                                        </label>
+
+                                        <div class="responses-editor">
+                                            <div class="responses-editor-head">
+                                                <span>Response</span>
+                                                <span class="hint">minimal 1</span>
+                                            </div>
+
+                                            <?php if ($knowledgeIsEdit): ?>
+                                                <div id="existingResponses">
+                                                    <?php foreach ($knowledgeEditResponses as $responseRow): ?>
+                                                        <div class="resp-row">
+                                                            <textarea name="responses[<?php echo (int)$responseRow["id"]; ?>]" rows="2" maxlength="2000" placeholder="Tulis response..."><?php echo h((string)$responseRow["response"]); ?></textarea>
+                                                            <label class="resp-delete">
+                                                                <input type="checkbox" name="delete_responses[]" value="<?php echo (int)$responseRow["id"]; ?>">
+                                                                <span>Hapus</span>
+                                                            </label>
+                                                        </div>
+                                                    <?php endforeach; ?>
+                                                </div>
+                                            <?php else: ?>
+                                                <div id="existingResponses">
+                                                    <?php foreach ($knowledgeFormResponses as $responseText): ?>
+                                                        <div class="resp-row">
+                                                            <textarea name="responses[]" rows="2" maxlength="2000" placeholder="Tulis response..."><?php echo h((string)$responseText); ?></textarea>
+                                                            <button type="button" class="link-danger" onclick="this.parentNode.remove();">Hapus</button>
+                                                        </div>
+                                                    <?php endforeach; ?>
+                                                </div>
+                                            <?php endif; ?>
+
+                                            <div id="newRespWrap"></div>
+
+                                            <button type="button" class="secondary small add-resp-btn" onclick="sdrAddResponse('newRespWrap', '<?php echo $knowledgeIsEdit ? "new_responses[]" : "responses[]"; ?>');">+ Tambah Response</button>
+                                        </div>
+
+                                        <div class="form-actions">
+                                            <button type="submit"><?php echo $knowledgeIsEdit ? "Simpan Perubahan" : "Tambah Pengetahuan"; ?></button>
+                                            <?php if ($knowledgeIsEdit): ?>
+                                                <a class="button-link secondary" href="index.php?page=knowledge&amp;topic=<?php echo (int)$knowledgeTopicId; ?>">Batal</a>
+                                            <?php endif; ?>
+                                        </div>
+                                    </form>
+                                </div>
+
+                                <div class="user-list-panel">
+                                    <?php if (empty($knowledgeInputs)): ?>
+                                        <div class="empty-list">
+                                            <strong>Belum ada pengetahuan pada topik ini.</strong>
+                                            <span><?php echo $knowledgeSearch !== "" ? "Tidak ada hasil untuk pencarian tersebut." : "Tambahkan input–response melalui form di samping."; ?></span>
+                                        </div>
+                                    <?php else: ?>
+                                        <div class="knowledge-list">
+                                            <?php foreach ($knowledgeInputs as $knowledgeItem): ?>
+                                                <?php $isEditingItem = $knowledgeIsEdit && (int)$knowledgeEditInput["id"] === (int)$knowledgeItem["id"]; ?>
+                                                <div class="knowledge-item <?php echo $isEditingItem ? "editing" : ""; ?>">
+                                                    <div class="knowledge-item-head">
+                                                        <div class="knowledge-input-text"><?php echo h($knowledgeItem["input"]); ?></div>
+                                                        <div class="row-actions">
+                                                            <a class="action-link" href="index.php?page=knowledge&amp;topic=<?php echo (int)$knowledgeTopicId; ?>&amp;edit=<?php echo (int)$knowledgeItem["id"]; ?>">Edit</a>
+                                                            <form method="post" action="<?php echo h(app_url("index.php?page=knowledge&topic=" . $knowledgeTopicId)); ?>" class="inline-form" onsubmit="return confirm('Hapus input beserta semua response-nya?');">
+                                                                <?php echo csrf_field(); ?>
+                                                                <input type="hidden" name="action" value="delete">
+                                                                <input type="hidden" name="topics_id" value="<?php echo (int)$knowledgeTopicId; ?>">
+                                                                <input type="hidden" name="id" value="<?php echo (int)$knowledgeItem["id"]; ?>">
+                                                                <button type="submit" class="link-danger">Hapus</button>
+                                                            </form>
+                                                        </div>
+                                                    </div>
+                                                    <?php if (empty($knowledgeItem["responses"])): ?>
+                                                        <p class="response-none">Belum ada response.</p>
+                                                    <?php else: ?>
+                                                        <ul class="response-list">
+                                                            <?php foreach ($knowledgeItem["responses"] as $responseRow): ?>
+                                                                <li><?php echo h($responseRow["response"]); ?></li>
+                                                            <?php endforeach; ?>
+                                                        </ul>
+                                                    <?php endif; ?>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+
+                            <script>
+                            function sdrAddResponse(wrapId, fieldName) {
+                                var wrap = document.getElementById(wrapId);
+                                if (!wrap) {
+                                    return;
+                                }
+                                var row = document.createElement("div");
+                                row.className = "resp-row";
+
+                                var textarea = document.createElement("textarea");
+                                textarea.name = fieldName;
+                                textarea.rows = 2;
+                                textarea.maxLength = 2000;
+                                textarea.placeholder = "Tulis response...";
+
+                                var remove = document.createElement("button");
+                                remove.type = "button";
+                                remove.className = "link-danger";
+                                remove.textContent = "Hapus";
+                                remove.onclick = function () { row.remove(); };
+
+                                row.appendChild(textarea);
+                                row.appendChild(remove);
+                                wrap.appendChild(row);
+                                textarea.focus();
+                            }
+                            </script>
+                        <?php endif; ?>
                     </section>
                 <?php else: ?>
                     <section class="panel content-card">
