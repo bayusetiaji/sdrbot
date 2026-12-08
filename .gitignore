@@ -2,3 +2,5 @@ sdrbot.db
 sql/
 test/
 secure-the-db.md
+hybrid-similarity.md
+
