@@ -1,5 +1,10 @@
 <?php
 
+if (basename(__FILE__) === basename($_SERVER["SCRIPT_FILENAME"] ?? "")) {
+    http_response_code(403);
+    exit("Forbidden");
+}
+
 function get_db(): PDO {
     $dbPath = __DIR__ . "/../sdrbot.db";
     $pdo = new PDO("sqlite:" . $dbPath);
