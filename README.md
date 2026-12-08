@@ -45,10 +45,14 @@ Role:
   - Ganti password sendiri.
 
 ### Mesin Pencocokan (BiBM25)
+BiBM25 adalah metode hybrid yang menggabungkan dua pendekatan:
+
+- **Bigram karakter (Dice coefficient)** — mengukur kemiripan bentuk teks, sehingga lebih tahan terhadap typo/variasi penulisan.
+- **BM25** — mengukur relevansi kata kunci berbasis token pada korpus kandidat.
+
 Implementasi ada di `inc/bibm25_funcs.php` dan dipakai oleh `inc/funcs.php`.
 
-- Skor hybrid: `w_keyword * BM25_norm + w_bigram * Dice_bigram` (default `0.65 / 0.35`).
-- Skor akhir rentang `0..1`.
+- Skor akhir: `w_keyword * BM25_norm + w_bigram * Dice_bigram` (default `0.65 / 0.35`), rentang `0..1`.
 - Kandidat diambil dari `chat_inputs` pada topik aktif.
 - Jika skor terbaik di bawah threshold (`0.35`), sistem fallback ke input wildcard `*` (jika ada), lalu fallback aman.
 
