@@ -1220,3 +1220,12 @@ button.small {
 @media (max-width: 900px) {
     .knowledge-layout { grid-template-columns: 1fr; }
 }
+
+/* Password */
+.password-layout {
+    padding: 18px;
+}
+
+.password-form {
+    max-width: 420px;
+}

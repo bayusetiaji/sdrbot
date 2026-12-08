@@ -61,6 +61,13 @@ $pages = [
         "title" => "Kelola Klien API",
         "desc" => "CRUD client pengakses API, termasuk status aktif dan hit.",
     ],
+    "password" => [
+        "label" => "Ganti Password",
+        "icon" => "⚿",
+        "roles" => ["adm", "usr"],
+        "title" => "Ganti Password",
+        "desc" => "Ubah password akun Anda.",
+    ],
 ];
 
 $page = isset($_GET["page"]) ? (string)$_GET["page"] : "dashboard";
@@ -670,6 +677,49 @@ $knowledgeFormInput = "";
 $knowledgeFormResponses = [""];
 $knowledgeEditInput = null;
 $knowledgeEditResponses = [];
+
+$passwordNotice = "";
+$passwordError = "";
+
+if ($user && $page === "password" && $allowed && ($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST") {
+    verify_csrf();
+    $action = (string)($_POST["action"] ?? "");
+
+    if ($action === "change_password") {
+        $currentPassword = (string)($_POST["current_password"] ?? "");
+        $newPassword = (string)($_POST["new_password"] ?? "");
+        $confirmPassword = (string)($_POST["confirm_password"] ?? "");
+
+        $stmt = $pdo->prepare("SELECT password FROM users WHERE id = :id LIMIT 1");
+        $stmt->execute([":id" => $user["id"]]);
+        $hash = $stmt->fetchColumn();
+
+        if ($hash === false) {
+            $passwordError = "Akun tidak ditemukan. Silakan login ulang.";
+        } elseif (!password_verify($currentPassword, (string)$hash)) {
+            $passwordError = "Password saat ini salah.";
+        } elseif (strlen($newPassword) < 8) {
+            $passwordError = "Password baru minimal 8 karakter.";
+        } elseif ($newPassword !== $confirmPassword) {
+            $passwordError = "Konfirmasi password baru tidak cocok.";
+        } elseif (password_verify($newPassword, (string)$hash)) {
+            $passwordError = "Password baru harus berbeda dari password saat ini.";
+        } else {
+            $stmt = $pdo->prepare("UPDATE users SET password = :password WHERE id = :id");
+            $stmt->execute([
+                ":password" => password_hash($newPassword, AUTH_PASSWORD_ALGO),
+                ":id" => $user["id"],
+            ]);
+            redirect(app_url("index.php?page=password&msg=changed"));
+        }
+    } else {
+        $passwordError = "Aksi tidak dikenal.";
+    }
+}
+
+if ($user && $page === "password" && $allowed && (string)($_GET["msg"] ?? "") === "changed") {
+    $passwordNotice = "Password berhasil diubah.";
+}
 
 if ($user && $page === "knowledge" && $allowed) {
     if (has_role($user, ["adm"])) {
@@ -1783,6 +1833,47 @@ $stats = $user ? dashboard_stats($pdo, $user) : [];
                             }
                             </script>
                         <?php endif; ?>
+                    </section>
+                <?php elseif ($page === "password"): ?>
+                    <section class="panel content-card">
+                        <div class="card-head">
+                            <h2>Ganti Password</h2>
+                            <p>Ubah password akun Anda. Password baru minimal 8 karakter.</p>
+                        </div>
+
+                        <?php if ($passwordNotice !== ""): ?>
+                            <div class="alert success content-alert"><?php echo h($passwordNotice); ?></div>
+                        <?php endif; ?>
+
+                        <?php if ($passwordError !== ""): ?>
+                            <div class="alert error content-alert"><?php echo h($passwordError); ?></div>
+                        <?php endif; ?>
+
+                        <div class="password-layout">
+                            <form method="post" action="<?php echo h(app_url("index.php?page=password")); ?>" class="admin-form password-form">
+                                <?php echo csrf_field(); ?>
+                                <input type="hidden" name="action" value="change_password">
+
+                                <label class="field">
+                                    <span>Password Saat Ini</span>
+                                    <input type="password" name="current_password" required autocomplete="current-password">
+                                </label>
+
+                                <label class="field">
+                                    <span>Password Baru</span>
+                                    <input type="password" name="new_password" minlength="8" required autocomplete="new-password" placeholder="Minimal 8 karakter">
+                                </label>
+
+                                <label class="field">
+                                    <span>Konfirmasi Password Baru</span>
+                                    <input type="password" name="confirm_password" minlength="8" required autocomplete="new-password">
+                                </label>
+
+                                <div class="form-actions">
+                                    <button type="submit">Simpan Password</button>
+                                </div>
+                            </form>
+                        </div>
                     </section>
                 <?php else: ?>
                     <section class="panel content-card">
