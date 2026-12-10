@@ -268,12 +268,41 @@ function h(string $s): string {
             }
         });
 
+        async function loadHistory() {
+            const formData = new FormData();
+            formData.append('action', 'history');
+
+            try {
+                const res = await fetch('chat.php', { method: 'POST', body: formData });
+                const data = await res.json();
+                if (!res.ok || !data.ok || !Array.isArray(data.items) || data.items.length === 0) {
+                    return;
+                }
+
+                chatLog.innerHTML = '';
+                emptyState = null;
+                data.items.forEach((item) => {
+                    const input = String(item.input || '');
+                    const response = String(item.response || '');
+                    const topic = String(item.topic || '');
+                    if (input !== '') appendMessage('user', input);
+                    if (response !== '' || input !== '') {
+                        appendMessage('bot', response || '(respons kosong)', topic ? ('topik: ' + topic) : '');
+                    }
+                });
+            } catch (err) {
+                // Biarkan kosong jika riwayat gagal dimuat.
+            }
+        }
+
         messageInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 chatForm.requestSubmit();
             }
         });
+
+        loadHistory();
     </script>
 </body>
 </html>

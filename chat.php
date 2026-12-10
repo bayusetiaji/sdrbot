@@ -132,4 +132,32 @@ if ($action === "reset") {
     ]);
 }
 
+if ($action === "history") {
+    $stmt = $pdo->prepare(
+        "SELECT topic, input, response, created_at
+         FROM chat_log
+         WHERE sess_id = :sid
+         ORDER BY id ASC
+         LIMIT 200"
+    );
+    $stmt->execute([":sid" => $sessionId]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $items = [];
+    foreach ($rows as $row) {
+        $items[] = [
+            "topic" => (string)($row["topic"] ?? ""),
+            "input" => (string)($row["input"] ?? ""),
+            "response" => (string)($row["response"] ?? ""),
+            "created_at" => (string)($row["created_at"] ?? ""),
+        ];
+    }
+
+    json_out(200, [
+        "ok" => true,
+        "session_id" => $sessionId,
+        "items" => $items,
+    ]);
+}
+
 json_out(400, ["ok" => false, "error" => "Aksi tidak dikenal."]);
