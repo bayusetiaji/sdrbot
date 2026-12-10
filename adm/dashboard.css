@@ -1229,3 +1229,27 @@ button.small {
 .password-form {
     max-width: 420px;
 }
+
+/* Synonyms master-detail */
+.data-table tr.is-selected td { background: #eef6ef; }
+.pager {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.pager-actions { display: flex; gap: 10px; align-items: center; }
+.detail-block {
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+}
+.detail-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.detail-block-head strong { color: var(--text); font-size: 0.95rem; }

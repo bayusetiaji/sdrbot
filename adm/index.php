@@ -47,6 +47,13 @@ $pages = [
         "title" => "Pengetahuan Chatbot",
         "desc" => "Kelola pasangan input-response. Satu input dapat memiliki banyak response.",
     ],
+    "synonyms" => [
+        "label" => "Sinonim",
+        "icon" => "≈",
+        "roles" => ["adm"],
+        "title" => "Kelola Sinonim",
+        "desc" => "Kelola grup sinonim untuk variasi respons chatbot.",
+    ],
     "experts" => [
         "label" => "Ahli",
         "icon" => "◇",
@@ -387,6 +394,164 @@ if ($user && $page === "topics" && $allowed) {
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $topicList = $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+$synNotice = "";
+$synError = "";
+$synSearch = "";
+$synGroupList = [];
+$synGroupWords = [];
+$synForm = ["id" => 0, "syn_group" => 0, "word" => ""];
+$synEditMode = false;
+$synNextGroup = 1;
+$synSelectedGroup = 0;
+$synPageNum = 1;
+$synPerPage = 12;
+$synTotalGroups = 0;
+$synTotalPages = 1;
+
+if ($user && $page === "synonyms" && $allowed) {
+    $synSearch = trim((string)($_GET["q"] ?? ""));
+    $synSelectedGroup = (int)($_GET["group"] ?? 0);
+    $synPageNum = max(1, (int)($_GET["p"] ?? 1));
+
+    $msg = (string)($_GET["msg"] ?? "");
+    if ($msg === "created") {
+        $synNotice = "Kata sinonim berhasil ditambahkan.";
+    } elseif ($msg === "updated") {
+        $synNotice = "Kata sinonim berhasil diperbarui.";
+    } elseif ($msg === "deleted") {
+        $synNotice = "Kata sinonim berhasil dihapus.";
+    }
+
+    $synEditId = (int)($_GET["edit"] ?? 0);
+
+    if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST") {
+        verify_csrf();
+        $action = (string)($_POST["action"] ?? "");
+
+        if ($action === "create" || $action === "update") {
+            $id = (int)($_POST["id"] ?? 0);
+            $synGroup = (int)($_POST["syn_group"] ?? 0);
+            $word = trim(mb_strtolower((string)($_POST["word"] ?? ""), "UTF-8"));
+
+            $synForm = ["id" => $id, "syn_group" => $synGroup, "word" => $word];
+            $synEditMode = $id > 0;
+            $synSelectedGroup = $synGroup > 0 ? $synGroup : $synSelectedGroup;
+
+            if ($action === "update" && $id <= 0) {
+                $synError = "Data sinonim yang akan diubah tidak ditemukan.";
+            } elseif ($synGroup <= 0) {
+                $synError = "Grup sinonim wajib berupa angka lebih dari 0.";
+            } elseif ($word === "" || mb_strlen($word) > 100 || !preg_match('/^[\p{L}\p{N}\s_-]+$/u', $word)) {
+                $synError = "Kata wajib diisi (maks. 100 karakter, huruf/angka/spasi/strip/underscore).";
+            }
+
+            if ($synError === "") {
+                $stmt = $pdo->prepare("SELECT id FROM synonims WHERE LOWER(word) = LOWER(:word) AND id <> :id LIMIT 1");
+                $stmt->execute([":word" => $word, ":id" => $id]);
+                if ($stmt->fetchColumn()) {
+                    $synError = "Kata sinonim sudah digunakan.";
+                }
+            }
+
+            if ($synError === "") {
+                try {
+                    if ($action === "create") {
+                        $stmt = $pdo->prepare("INSERT INTO synonims (syn_group, word) VALUES (:syn_group, :word)");
+                        $stmt->execute([":syn_group" => $synGroup, ":word" => $word]);
+                        redirect(app_url("index.php?page=synonyms&group=" . $synGroup . "&msg=created"));
+                    }
+
+                    $stmt = $pdo->prepare("UPDATE synonims SET syn_group = :syn_group, word = :word WHERE id = :id");
+                    $stmt->execute([":syn_group" => $synGroup, ":word" => $word, ":id" => $id]);
+                    redirect(app_url("index.php?page=synonyms&group=" . $synGroup . "&msg=updated"));
+                } catch (PDOException $e) {
+                    $synError = "Gagal menyimpan sinonim. Pastikan kata belum digunakan.";
+                }
+            }
+        } elseif ($action === "delete") {
+            $id = (int)($_POST["id"] ?? 0);
+            $stmt = $pdo->prepare("SELECT id, syn_group FROM synonims WHERE id = :id LIMIT 1");
+            $stmt->execute([":id" => $id]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                $synError = "Data sinonim tidak ditemukan.";
+            } else {
+                $stmt = $pdo->prepare("DELETE FROM synonims WHERE id = :id");
+                $stmt->execute([":id" => $id]);
+                redirect(app_url("index.php?page=synonyms&group=" . (int)$row["syn_group"] . "&msg=deleted"));
+            }
+        } else {
+            $synError = "Aksi tidak dikenal.";
+        }
+    } elseif ($synEditId > 0) {
+        $stmt = $pdo->prepare("SELECT id, syn_group, word FROM synonims WHERE id = :id LIMIT 1");
+        $stmt->execute([":id" => $synEditId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            $synForm = ["id" => (int)$row["id"], "syn_group" => (int)$row["syn_group"], "word" => (string)$row["word"]];
+            $synEditMode = true;
+            $synSelectedGroup = (int)$row["syn_group"];
+        } else {
+            $synError = "Data sinonim tidak ditemukan.";
+        }
+    }
+
+    $where = "";
+    $params = [];
+    if ($synSearch !== "") {
+        $where = " WHERE syn_group IN (SELECT syn_group FROM synonims WHERE LOWER(word) LIKE :q)";
+        $params[":q"] = "%" . strtolower($synSearch) . "%";
+    }
+
+    $countStmt = $pdo->prepare("SELECT COUNT(*) FROM (SELECT syn_group FROM synonims s" . $where . " GROUP BY syn_group)");
+    $countStmt->execute($params);
+    $synTotalGroups = (int)$countStmt->fetchColumn();
+    $synTotalPages = max(1, (int)ceil($synTotalGroups / $synPerPage));
+    if ($synPageNum > $synTotalPages) {
+        $synPageNum = $synTotalPages;
+    }
+    $offset = ($synPageNum - 1) * $synPerPage;
+
+    $sql = "SELECT syn_group,
+                   (SELECT word FROM synonims s2 WHERE s2.syn_group = s.syn_group ORDER BY s2.id ASC LIMIT 1) AS preview_word,
+                   COUNT(*) AS word_count
+            FROM synonims s" . $where . " GROUP BY syn_group ORDER BY syn_group ASC LIMIT :lim OFFSET :off";
+    $stmt = $pdo->prepare($sql);
+    foreach ($params as $k => $v) {
+        $stmt->bindValue($k, $v, PDO::PARAM_STR);
+    }
+    $stmt->bindValue(":lim", $synPerPage, PDO::PARAM_INT);
+    $stmt->bindValue(":off", $offset, PDO::PARAM_INT);
+    $stmt->execute();
+    $synGroupList = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $maxGroup = $pdo->query("SELECT COALESCE(MAX(syn_group), 0) FROM synonims")->fetchColumn();
+    $synNextGroup = ((int)$maxGroup) + 1;
+
+    if ($synSelectedGroup <= 0 && !empty($synGroupList)) {
+        $synSelectedGroup = (int)$synGroupList[0]["syn_group"];
+    }
+    if ($synSelectedGroup > 0) {
+        $chk = $pdo->prepare("SELECT 1 FROM synonims WHERE syn_group = :g LIMIT 1");
+        $chk->execute([":g" => $synSelectedGroup]);
+        if (!$chk->fetchColumn()) {
+            $synSelectedGroup = !empty($synGroupList) ? (int)$synGroupList[0]["syn_group"] : 0;
+        }
+    }
+
+    if (!$synEditMode) {
+        $synForm["syn_group"] = $synSelectedGroup > 0 ? $synSelectedGroup : $synNextGroup;
+        $synForm["word"] = "";
+        $synForm["id"] = 0;
+    }
+
+    if ($synSelectedGroup > 0) {
+        $stmt = $pdo->prepare("SELECT id, syn_group, word FROM synonims WHERE syn_group = :g ORDER BY id ASC");
+        $stmt->execute([":g" => $synSelectedGroup]);
+        $synGroupWords = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
 }
 
 $expertNotice = "";
@@ -1306,6 +1471,159 @@ $stats = $user ? dashboard_stats($pdo, $user) : [];
                                         </table>
                                     </div>
                                 <?php endif; ?>
+                            </div>
+                        </div>
+                    </section>
+                <?php elseif ($page === "synonyms"): ?>
+                    <section class="panel content-card">
+                        <div class="card-head">
+                            <h2>Kelola Sinonim</h2>
+                            <p>Model master-detail: pilih grup di kiri, lalu kelola semua kata sinonim pada grup tersebut di kanan.</p>
+                        </div>
+
+                        <?php if ($synNotice !== ""): ?>
+                            <div class="alert success content-alert"><?php echo h($synNotice); ?></div>
+                        <?php endif; ?>
+                        <?php if ($synError !== ""): ?>
+                            <div class="alert error content-alert"><?php echo h($synError); ?></div>
+                        <?php endif; ?>
+
+                        <div class="user-layout">
+                            <div class="user-list-panel">
+                                <form method="get" action="<?php echo h(app_url("index.php")); ?>" class="list-toolbar">
+                                    <input type="hidden" name="page" value="synonyms">
+                                    <input type="search" name="q" value="<?php echo h($synSearch); ?>" placeholder="Cari kata/grup...">
+                                    <button type="submit" class="secondary">Cari</button>
+                                    <?php if ($synSearch !== ""): ?>
+                                        <a class="toolbar-link" href="index.php?page=synonyms">Reset</a>
+                                    <?php endif; ?>
+                                    <span class="count-badge"><?php echo $synTotalGroups; ?> grup</span>
+                                </form>
+
+                                <?php if (empty($synGroupList)): ?>
+                                    <div class="empty-list">
+                                        <strong>Belum ada grup sinonim.</strong>
+                                        <span><?php echo $synSearch !== "" ? "Tidak ada hasil untuk pencarian tersebut." : "Tambahkan kata pertama melalui form di kanan (grup baru)."; ?></span>
+                                    </div>
+                                <?php else: ?>
+                                    <div class="table-wrap">
+                                        <table class="data-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Grup</th>
+                                                    <th>Perwakilan</th>
+                                                    <th>Jumlah</th>
+                                                    <th>Aksi</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <?php foreach ($synGroupList as $group): ?>
+                                                    <?php $gid = (int)$group["syn_group"]; $active = ($gid === $synSelectedGroup); ?>
+                                                    <tr class="<?php echo $active ? "is-selected" : ""; ?>">
+                                                        <td><strong>#<?php echo $gid; ?></strong></td>
+                                                        <td><?php echo h((string)$group["preview_word"]); ?></td>
+                                                        <td><?php echo (int)$group["word_count"]; ?></td>
+                                                        <td>
+                                                            <a class="action-link" href="index.php?page=synonyms&amp;group=<?php echo $gid; ?><?php echo $synSearch !== "" ? "&amp;q=" . urlencode($synSearch) : ""; ?>&amp;p=<?php echo $synPageNum; ?>">Kelola</a>
+                                                        </td>
+                                                    </tr>
+                                                <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div class="pager">
+                                        <span class="hint">Halaman <?php echo $synPageNum; ?> / <?php echo $synTotalPages; ?></span>
+                                        <div class="pager-actions">
+                                            <?php $baseSyn = "index.php?page=synonyms" . ($synSearch !== "" ? "&q=" . urlencode($synSearch) : "") . "&group=" . $synSelectedGroup; ?>
+                                            <?php if ($synPageNum > 1): ?>
+                                                <a class="toolbar-link" href="<?php echo h($baseSyn . "&p=" . ($synPageNum - 1)); ?>">Sebelumnya</a>
+                                            <?php endif; ?>
+                                            <?php if ($synPageNum < $synTotalPages): ?>
+                                                <a class="toolbar-link" href="<?php echo h($baseSyn . "&p=" . ($synPageNum + 1)); ?>">Berikutnya</a>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
+                                <?php endif; ?>
+                            </div>
+
+                            <div class="user-form-panel">
+                                <h3><?php echo $synEditMode ? "Edit Kata Sinonim" : "Tambah Kata ke Grup"; ?></h3>
+                                <p class="hint"><?php echo $synSelectedGroup > 0 ? "Grup aktif: #" . (int)$synSelectedGroup . ". Anda bisa tambah kata baru atau edit kata di daftar bawah." : "Belum ada grup. Tambahkan kata pertama untuk membuat grup baru."; ?></p>
+
+                                <form method="post" action="<?php echo h(app_url("index.php?page=synonyms")); ?>" class="admin-form" style="margin-bottom:14px;">
+                                    <?php echo csrf_field(); ?>
+                                    <input type="hidden" name="action" value="<?php echo $synEditMode ? "update" : "create"; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int)$synForm["id"]; ?>">
+
+                                    <label class="field">
+                                        <span>Grup (angka)</span>
+                                        <input type="number" name="syn_group" min="1" required value="<?php echo (int)$synForm["syn_group"]; ?>">
+                                        <small class="field-note">Saran grup baru: <?php echo (int)$synNextGroup; ?>. Gunakan nomor grup lain untuk memindahkan kata.</small>
+                                    </label>
+
+                                    <label class="field">
+                                        <span>Kata / Frasa</span>
+                                        <input type="text" name="word" maxlength="100" required value="<?php echo h($synForm["word"]); ?>" placeholder="mis. segera">
+                                    </label>
+
+                                    <div class="form-actions">
+                                        <button type="submit"><?php echo $synEditMode ? "Simpan Perubahan" : "Tambah Kata"; ?></button>
+                                        <?php if ($synEditMode): ?>
+                                            <a class="button-link secondary" href="index.php?page=synonyms&amp;group=<?php echo (int)$synForm["syn_group"]; ?>">Batal</a>
+                                        <?php endif; ?>
+                                    </div>
+                                </form>
+
+                                <div class="detail-block">
+                                    <div class="detail-block-head">
+                                        <strong><?php echo $synSelectedGroup > 0 ? "Kata dalam Grup #" . (int)$synSelectedGroup : "Detail Grup"; ?></strong>
+                                        <?php if ($synSelectedGroup > 0): ?>
+                                            <span class="count-badge"><?php echo count($synGroupWords); ?> kata</span>
+                                        <?php endif; ?>
+                                    </div>
+
+                                    <?php if ($synSelectedGroup <= 0): ?>
+                                        <div class="empty-list">
+                                            <strong>Belum ada grup dipilih.</strong>
+                                            <span>Pilih grup di kiri atau tambahkan kata baru.</span>
+                                        </div>
+                                    <?php elseif (empty($synGroupWords)): ?>
+                                        <div class="empty-list">
+                                            <strong>Grup ini kosong.</strong>
+                                            <span>Tambahkan kata pada form di atas.</span>
+                                        </div>
+                                    <?php else: ?>
+                                        <div class="table-wrap">
+                                            <table class="data-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Kata / Frasa</th>
+                                                        <th>Aksi</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    <?php foreach ($synGroupWords as $w): ?>
+                                                        <tr class="<?php echo ((int)$w["id"] === (int)$synForm["id"] && $synEditMode) ? "is-selected" : ""; ?>">
+                                                            <td><?php echo h((string)$w["word"]); ?></td>
+                                                            <td>
+                                                                <div class="row-actions">
+                                                                    <a class="action-link" href="index.php?page=synonyms&amp;group=<?php echo (int)$w["syn_group"]; ?>&amp;edit=<?php echo (int)$w["id"]; ?>">Edit</a>
+                                                                    <form method="post" action="<?php echo h(app_url("index.php?page=synonyms")); ?>" class="inline-form" onsubmit="return confirm('Hapus kata ini dari grup?');">
+                                                                        <?php echo csrf_field(); ?>
+                                                                        <input type="hidden" name="action" value="delete">
+                                                                        <input type="hidden" name="id" value="<?php echo (int)$w["id"]; ?>">
+                                                                        <button type="submit" class="link-danger">Hapus</button>
+                                                                    </form>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    <?php endforeach; ?>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
                             </div>
                         </div>
                     </section>
