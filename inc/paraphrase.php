@@ -38,7 +38,78 @@ function paraphrase_text(string $text, array $options = []): string
 }
 
 /**
+ * Memuat peta sinonim dari tabel synonims (group_id => [words...]) dan mengubahnya
+ * menjadi map source => targets untuk kebutuhan parafrase input.
+ *
+ * @return array<string, array<int, string>>
+ */
+function load_synonym_replacement_map(PDO $pdo): array
+{
+    static $cache = null;
+    if (is_array($cache)) {
+        return $cache;
+    }
+
+    $cache = [];
+    try {
+        $stmt = $pdo->query("SELECT syn_group, word FROM synonims ORDER BY syn_group ASC, id ASC");
+        $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+    } catch (Throwable $e) {
+        $cache = _para_synonym_map();
+        return $cache;
+    }
+
+    $groups = [];
+    foreach ($rows as $row) {
+        $gid = (int)($row['syn_group'] ?? 0);
+        $word = trim((string)($row['word'] ?? ''));
+        if ($gid <= 0 || $word === '') {
+            continue;
+        }
+        $groups[$gid][] = $word;
+    }
+
+    foreach ($groups as $words) {
+        $unique = [];
+        $seen = [];
+        foreach ($words as $w) {
+            $w = trim((string)$w);
+            if ($w === '') continue;
+            $k = _para_norm($w);
+            if ($k === '' || isset($seen[$k])) continue;
+            $seen[$k] = true;
+            $unique[] = $w;
+        }
+        $n = count($unique);
+        if ($n < 2) continue;
+        for ($i = 0; $i < $n; $i++) {
+            $source = $unique[$i];
+            $targets = [];
+            for ($j = 0; $j < $n; $j++) {
+                if ($j === $i) continue;
+                $targets[] = $unique[$j];
+            }
+            if (empty($targets)) continue;
+            $sourceKey = mb_strtolower($source, 'UTF-8');
+            $cache[$sourceKey] = $targets;
+        }
+    }
+
+    // Fallback jika tabel kosong / belum siap
+    if (empty($cache)) {
+        $cache = _para_synonym_map();
+    }
+
+    return $cache;
+}
+
+/**
  * Menghasilkan beberapa kandidat parafrase (rule-based).
+ *
+ * Opsi:
+ * - mode: 'response' (default) | 'query_matching' (tanpa template/prefix respons)
+ * - synonym_map: map source => targets (untuk sinkronisasi dengan tabel synonims)
+ * - seed: int (opsional, untuk determinisme variasi acak)
  */
 function paraphrase_variants(string $text, int $limit = 5, array $options = []): array
 {
@@ -52,6 +123,14 @@ function paraphrase_variants(string $text, int $limit = 5, array $options = []):
         mt_srand($seed);
     }
 
+    $mode = strtolower(trim((string)($options['mode'] ?? 'response')));
+    $isQueryMode = in_array($mode, ['query', 'query_matching', 'match'], true);
+
+    $synonymMap = $options['synonym_map'] ?? null;
+    if (!is_array($synonymMap) || empty($synonymMap)) {
+        $synonymMap = _para_synonym_map();
+    }
+
     $sentences = _para_split_sentences($original);
     if (empty($sentences)) {
         $sentences = [$original];
@@ -59,41 +138,48 @@ function paraphrase_variants(string $text, int $limit = 5, array $options = []):
 
     $candidates = [];
     $candidates[] = $original;
-    $candidates[] = _para_join_sentences(array_map('_para_apply_replacements', $sentences));
+    $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($synonymMap): string {
+        return _para_apply_replacements($s, false, 0, $synonymMap);
+    }, $sentences));
     $candidates[] = _para_join_sentences(array_map('_para_apply_phrase_rules', $sentences));
-    $candidates[] = _para_join_sentences(array_map(function (string $s): string {
-        return _para_apply_phrase_rules(_para_apply_replacements($s));
+    $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($synonymMap): string {
+        return _para_apply_phrase_rules(_para_apply_replacements($s, false, 0, $synonymMap));
     }, $sentences));
 
     // Variasi urutan kalimat jika lebih dari 1 kalimat (tetap konservatif)
-    if (count($sentences) > 1) {
+    if (!$isQueryMode && count($sentences) > 1) {
         $reordered = $sentences;
         $first = array_shift($reordered);
         $reordered[] = $first;
-        $candidates[] = _para_join_sentences(array_map('_para_apply_replacements', $reordered));
+        $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($synonymMap): string {
+            return _para_apply_replacements($s, false, 0, $synonymMap);
+        }, $reordered));
     }
 
-    // Variasi template ringan (prefix/suffix) untuk respons
-    $templates = [
-        '%s',
-        'Baik. %s',
-        'Silakan diperhatikan. %s',
-        'Sebagai informasi, %s',
-    ];
+    // Variasi template ringan (prefix/suffix) hanya untuk mode respons.
+    if (!$isQueryMode) {
+        $templates = [
+            '%s',
+            'Baik. %s',
+            'Silakan diperhatikan. %s',
+            'Sebagai informasi, %s',
+        ];
 
-    $base = _para_join_sentences(array_map(function (string $s): string {
-        return _para_apply_phrase_rules(_para_apply_replacements($s));
-    }, $sentences));
+        $base = _para_join_sentences(array_map(static function (string $s) use ($synonymMap): string {
+            return _para_apply_phrase_rules(_para_apply_replacements($s, false, 0, $synonymMap));
+        }, $sentences));
 
-    foreach ($templates as $tpl) {
-        $candidates[] = _para_finalize_template($tpl, $base);
+        foreach ($templates as $tpl) {
+            $candidates[] = _para_finalize_template($tpl, $base);
+        }
     }
 
     // Variasi sinonim acak per kandidat
-    for ($i = 0; $i < 6; $i++) {
-        $candidates[] = _para_join_sentences(array_map(function (string $s) use ($i): string {
+    $randomRounds = $isQueryMode ? 3 : 6;
+    for ($i = 0; $i < $randomRounds; $i++) {
+        $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($i, $synonymMap): string {
             $s = _para_apply_phrase_rules($s);
-            $s = _para_apply_replacements($s, true, $i);
+            $s = _para_apply_replacements($s, true, $i, $synonymMap);
             return $s;
         }, $sentences));
     }
@@ -150,30 +236,55 @@ function _para_join_sentences(array $sentences): string
     return trim(implode(' ', $sentences));
 }
 
-function _para_apply_replacements(string $sentence, bool $randomize = false, int $salt = 0): string
+function _para_apply_replacements(string $sentence, bool $randomize = false, int $salt = 0, ?array $map = null): string
 {
     $result = $sentence;
-    $map = _para_synonym_map();
+    if (!is_array($map) || empty($map)) {
+        $map = _para_synonym_map();
+    }
 
-    foreach ($map as $source => $targets) {
+    // Ganti frasa lebih panjang dulu agar tidak bentrok dengan kata tunggal.
+    $sources = array_keys($map);
+    usort($sources, static function ($a, $b): int {
+        return mb_strlen((string)$b, 'UTF-8') <=> mb_strlen((string)$a, 'UTF-8');
+    });
+
+    foreach ($sources as $source) {
+        $targets = $map[$source] ?? [];
+        if (!is_array($targets) || empty($targets)) {
+            continue;
+        }
+        $source = (string)$source;
+        if (trim($source) === '') {
+            continue;
+        }
         $pattern = '/\b' . preg_quote($source, '/') . '\b/iu';
         if (!preg_match($pattern, $result)) {
             continue;
         }
 
-        $replacement = $targets[0];
-        if ($randomize) {
-            $idx = ($salt + strlen($source) + strlen($result)) % count($targets);
-            $replacement = $targets[$idx];
-        } else {
-            // deterministik ringan: pilih alternatif pertama yang beda
-            $replacement = $targets[0];
+        // Filter target kosong/duplikat dan hindari mengganti dengan kata yang sama.
+        $cleanTargets = [];
+        $seenTargets = [];
+        $sourceNorm = _para_norm($source);
+        foreach ($targets as $t) {
+            $t = trim((string)$t);
+            if ($t === '') continue;
+            $k = _para_norm($t);
+            if ($k === '' || isset($seenTargets[$k]) || $k === $sourceNorm) continue;
+            $seenTargets[$k] = true;
+            $cleanTargets[] = $t;
+        }
+        if (empty($cleanTargets)) {
+            continue;
         }
 
-        // untuk mode non-random, kadang skip agar tidak terlalu agresif
-        if (!$randomize) {
+        if ($randomize) {
+            $idx = ($salt + mb_strlen($source, 'UTF-8') + mb_strlen($result, 'UTF-8')) % count($cleanTargets);
+            $replacement = $cleanTargets[$idx];
+        } else {
             $hash = crc32(mb_strtolower($source . '|' . $result, 'UTF-8'));
-            $replacement = $targets[$hash % count($targets)];
+            $replacement = $cleanTargets[$hash % count($cleanTargets)];
         }
 
         $result = preg_replace_callback($pattern, function (array $m) use ($replacement) {

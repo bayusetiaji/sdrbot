@@ -6,6 +6,7 @@ if (basename(__FILE__) === basename($_SERVER["SCRIPT_FILENAME"] ?? "")) {
 }
 
 require_once __DIR__ . "/bibm25_funcs.php";
+require_once __DIR__ . "/paraphrase.php";
 
 // normalize
 // membuang spasi ekstra dan tanda baca
@@ -151,8 +152,49 @@ function get_best_match(PDO $pdo, string $input, array $topicIds): array {
         }
     }
 
+    // Query-time paraphrase fallback: coba variasi parafrase input user hanya bila skor awal rendah.
+    $threshold = 0.35;
+    if ($best["score"] < $threshold && trim($input) !== "") {
+        $synonymMap = load_synonym_replacement_map($pdo);
+        $variants = paraphrase_variants($input, 4, [
+            "mode" => "query_matching",
+            "synonym_map" => $synonymMap,
+        ]);
+
+        $seenVariants = [];
+        foreach ($variants as $variant) {
+            $variant = trim((string)$variant);
+            if ($variant === "") {
+                continue;
+            }
+            $norm = mb_strtolower(preg_replace('/\s+/u', ' ', $variant) ?? $variant, 'UTF-8');
+            $origNorm = mb_strtolower(preg_replace('/\s+/u', ' ', $input) ?? $input, 'UTF-8');
+            if ($norm === $origNorm || isset($seenVariants[$norm])) {
+                continue;
+            }
+            $seenVariants[$norm] = true;
+
+            foreach ($rows as $row) {
+                $score = bibm25_score($variant, (string)$row["input"], $corpus);
+                if ($score > $best["score"]) {
+                    $best = [
+                        "input_id" => (int)$row["id"],
+                        "topic_id" => (int)$row["topics_id"],
+                        "topic" => (string)$row["topic"],
+                        "score" => (float)$score,
+                    ];
+                }
+            }
+
+            // Cukup berhenti bila sudah melewati ambang.
+            if ($best["score"] >= $threshold) {
+                break;
+            }
+        }
+    }
+
     // fallback ke wildcard (*) bila skor rendah, prioritaskan wildcard dari topik aktif
-    if ($best["score"] < 0.35) {
+    if ($best["score"] < $threshold) {
         $wild = null;
         $stmtWild = $pdo->prepare(
             "SELECT ci.id, ci.topics_id, t.topic
