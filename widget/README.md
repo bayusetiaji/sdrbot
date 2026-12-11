@@ -97,5 +97,5 @@ Tangani juga request preflight `OPTIONS` bila diperlukan.
 php -S localhost:3000
 ```
 
-2. Buka `http://localhost:3000/widget/demo.html`
-3. Pastikan `baseUrl` dan `apiKey` di `demo.html` sesuai environment lokal Anda.
+2. Buka `http://localhost:3000/widget/index.html`
+3. Pastikan `baseUrl` dan `apiKey` di `index.html` sesuai environment lokal Anda.
