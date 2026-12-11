@@ -1,0 +1,5 @@
+Widget chat-client.
+1. Posisi widget mengambang di pojok kanan atas.
+2. Widget berupa tombol dengan icon chat, bila diklik akan ekpans menjadi sebuah tampilan chat pada umumnya.
+3. Topik percakapan tersembunyi, dan dapat diakses melalui tombol.
+4. Berupa javascript yang bisa disisipkan / dipasang di halaman web apa saja.

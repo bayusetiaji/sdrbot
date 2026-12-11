@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contoh SDRBot Widget</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; background: #f4f7f2; color: #233023; }
+    .wrap { max-width: 860px; margin: 40px auto; padding: 0 20px; }
+    h1 { margin: 0 0 10px; font-size: 28px; }
+    p { line-height: 1.6; }
+    .card { background: #fff; border: 1px solid #dbe5d7; border-radius: 12px; padding: 18px; margin: 16px 0; }
+    code, pre { background: #f1f5ee; border-radius: 6px; }
+    code { padding: 2px 6px; }
+    pre { padding: 12px; overflow: auto; border: 1px solid #dbe5d7; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Contoh Pemasangan SDRBot Widget</h1>
+    <p>Halaman ini mensimulasikan website biasa yang memasang widget chat SDRBot. Tombol chat mengambang di pojok kanan atas.</p>
+
+    <div class="card">
+      <h2>Konten halaman</h2>
+      <p>Widget dimuat dari <code>sdrbot-widget.js</code> dan terhubung ke API SDRBot melalui atribut <code>data-*</code>.</p>
+      <p>Untuk uji lokal, jalankan server PHP di root project SDRBot, lalu buka file ini lewat server yang sama (atau sesuaikan <code>data-sdrbot-base-url</code>).</p>
+    </div>
+
+    <div class="card">
+      <h2>Contoh script</h2>
+      <pre><code>&lt;script
+  src="/widget/sdrbot-widget.js"
+  data-sdrbot-base-url="http://localhost:3000/api"
+  data-sdrbot-api-key="YOUR_API_KEY"
+  data-sdrbot-title="SDRBot"
+  data-sdrbot-subtitle="Sumbawa Digital Ranch"
+  data-sdrbot-position="top-right"
+  data-sdrbot-welcome="Halo! Ada yang bisa saya bantu?"
+  data-sdrbot-default-topic="umum"&gt;
+&lt;/script&gt;</code></pre>
+    </div>
+  </div>
+
+  <!--
+    Ganti data-sdrbot-api-key dengan API key aktif dari dashboard (menu Clients).
+    Sesuaikan data-sdrbot-base-url dengan URL API SDRBot Anda.
+  -->
+  <script>
+    window.SdrBotWidgetConfig = {
+      baseUrl: "http://localhost:3000/api",
+      apiKey: "7b5d07b88dc9d8aa818d909fc5d58b0d4a95513a6a49f34ec3ef9d87000a7b9e",
+      title: "SDRBot",
+      subtitle: "Sumbawa Digital Ranch",
+      position: "top-right",
+      welcome: "Halo! Ada yang bisa saya bantu tentang SDR?",
+      defaultTopic: "umum"
+    };
+  </script>
+  <script src="./sdrbot-widget.js"></script>
+</body>
+</html>
