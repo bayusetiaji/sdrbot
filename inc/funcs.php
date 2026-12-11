@@ -155,10 +155,12 @@ function get_best_match(PDO $pdo, string $input, array $topicIds): array {
     // Query-time paraphrase fallback: coba variasi parafrase input user hanya bila skor awal rendah.
     $threshold = 0.35;
     if ($best["score"] < $threshold && trim($input) !== "") {
-        $synonymMap = load_synonym_replacement_map($pdo);
+        // DB-only agar variasi query konsisten dengan tabel synonims (tanpa rule hardcoded).
+        $synonymMap = load_synonym_replacement_map($pdo, false);
         $variants = paraphrase_variants($input, 4, [
             "mode" => "query_matching",
             "synonym_map" => $synonymMap,
+            "apply_phrase_rules" => false,
         ]);
 
         $seenVariants = [];

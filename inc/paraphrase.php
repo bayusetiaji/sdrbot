@@ -43,64 +43,61 @@ function paraphrase_text(string $text, array $options = []): string
  *
  * @return array<string, array<int, string>>
  */
-function load_synonym_replacement_map(PDO $pdo): array
+function load_synonym_replacement_map(PDO $pdo, bool $fallbackToBuiltin = true): array
 {
-    static $cache = null;
-    if (is_array($cache)) {
-        return $cache;
-    }
-
-    $cache = [];
-    try {
-        $stmt = $pdo->query("SELECT syn_group, word FROM synonims ORDER BY syn_group ASC, id ASC");
-        $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
-    } catch (Throwable $e) {
-        $cache = _para_synonym_map();
-        return $cache;
-    }
-
-    $groups = [];
-    foreach ($rows as $row) {
-        $gid = (int)($row['syn_group'] ?? 0);
-        $word = trim((string)($row['word'] ?? ''));
-        if ($gid <= 0 || $word === '') {
-            continue;
+    static $cacheDb = null;
+    if (!is_array($cacheDb)) {
+        $cacheDb = [];
+        try {
+            $stmt = $pdo->query("SELECT syn_group, word FROM synonims ORDER BY syn_group ASC, id ASC");
+            $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        } catch (Throwable $e) {
+            $rows = [];
         }
-        $groups[$gid][] = $word;
-    }
 
-    foreach ($groups as $words) {
-        $unique = [];
-        $seen = [];
-        foreach ($words as $w) {
-            $w = trim((string)$w);
-            if ($w === '') continue;
-            $k = _para_norm($w);
-            if ($k === '' || isset($seen[$k])) continue;
-            $seen[$k] = true;
-            $unique[] = $w;
-        }
-        $n = count($unique);
-        if ($n < 2) continue;
-        for ($i = 0; $i < $n; $i++) {
-            $source = $unique[$i];
-            $targets = [];
-            for ($j = 0; $j < $n; $j++) {
-                if ($j === $i) continue;
-                $targets[] = $unique[$j];
+        $groups = [];
+        foreach ($rows as $row) {
+            $gid = (int)($row['syn_group'] ?? 0);
+            $word = trim((string)($row['word'] ?? ''));
+            if ($gid <= 0 || $word === '') {
+                continue;
             }
-            if (empty($targets)) continue;
-            $sourceKey = mb_strtolower($source, 'UTF-8');
-            $cache[$sourceKey] = $targets;
+            $groups[$gid][] = $word;
+        }
+
+        foreach ($groups as $words) {
+            $unique = [];
+            $seen = [];
+            foreach ($words as $w) {
+                $w = trim((string)$w);
+                if ($w === '') continue;
+                $k = _para_norm($w);
+                if ($k === '' || isset($seen[$k])) continue;
+                $seen[$k] = true;
+                $unique[] = $w;
+            }
+            $n = count($unique);
+            if ($n < 2) continue;
+            for ($i = 0; $i < $n; $i++) {
+                $source = $unique[$i];
+                $targets = [];
+                for ($j = 0; $j < $n; $j++) {
+                    if ($j === $i) continue;
+                    $targets[] = $unique[$j];
+                }
+                if (empty($targets)) continue;
+                $sourceKey = mb_strtolower($source, 'UTF-8');
+                $cacheDb[$sourceKey] = $targets;
+            }
         }
     }
 
-    // Fallback jika tabel kosong / belum siap
-    if (empty($cache)) {
-        $cache = _para_synonym_map();
+    if (!empty($cacheDb)) {
+        return $cacheDb;
     }
 
-    return $cache;
+    // Fallback jika tabel kosong / belum siap (opsional; dimatikan untuk mode DB-only).
+    return $fallbackToBuiltin ? _para_synonym_map() : [];
 }
 
 /**
@@ -110,6 +107,7 @@ function load_synonym_replacement_map(PDO $pdo): array
  * - mode: 'response' (default) | 'query_matching' (tanpa template/prefix respons)
  * - synonym_map: map source => targets (untuk sinkronisasi dengan tabel synonims)
  * - seed: int (opsional, untuk determinisme variasi acak)
+ * - apply_phrase_rules: bool (default true; di query_matching bisa dimatikan agar DB-synonyms-only)
  */
 function paraphrase_variants(string $text, int $limit = 5, array $options = []): array
 {
@@ -125,9 +123,14 @@ function paraphrase_variants(string $text, int $limit = 5, array $options = []):
 
     $mode = strtolower(trim((string)($options['mode'] ?? 'response')));
     $isQueryMode = in_array($mode, ['query', 'query_matching', 'match'], true);
+    $applyPhraseRules = array_key_exists('apply_phrase_rules', $options)
+        ? (bool)$options['apply_phrase_rules']
+        : !$isQueryMode; // default: respons=ya, query_matching=tidak (lebih aman/DB-synonyms-only)
 
     $synonymMap = $options['synonym_map'] ?? null;
-    if (!is_array($synonymMap) || empty($synonymMap)) {
+    if (array_key_exists('synonym_map', $options)) {
+        $synonymMap = is_array($options['synonym_map']) ? $options['synonym_map'] : [];
+    } elseif (!is_array($synonymMap) || empty($synonymMap)) {
         $synonymMap = _para_synonym_map();
     }
 
@@ -141,10 +144,13 @@ function paraphrase_variants(string $text, int $limit = 5, array $options = []):
     $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($synonymMap): string {
         return _para_apply_replacements($s, false, 0, $synonymMap);
     }, $sentences));
-    $candidates[] = _para_join_sentences(array_map('_para_apply_phrase_rules', $sentences));
-    $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($synonymMap): string {
-        return _para_apply_phrase_rules(_para_apply_replacements($s, false, 0, $synonymMap));
-    }, $sentences));
+
+    if ($applyPhraseRules) {
+        $candidates[] = _para_join_sentences(array_map('_para_apply_phrase_rules', $sentences));
+        $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($synonymMap): string {
+            return _para_apply_phrase_rules(_para_apply_replacements($s, false, 0, $synonymMap));
+        }, $sentences));
+    }
 
     // Variasi urutan kalimat jika lebih dari 1 kalimat (tetap konservatif)
     if (!$isQueryMode && count($sentences) > 1) {
@@ -165,8 +171,9 @@ function paraphrase_variants(string $text, int $limit = 5, array $options = []):
             'Sebagai informasi, %s',
         ];
 
-        $base = _para_join_sentences(array_map(static function (string $s) use ($synonymMap): string {
-            return _para_apply_phrase_rules(_para_apply_replacements($s, false, 0, $synonymMap));
+        $base = _para_join_sentences(array_map(static function (string $s) use ($synonymMap, $applyPhraseRules): string {
+            $t = _para_apply_replacements($s, false, 0, $synonymMap);
+            return $applyPhraseRules ? _para_apply_phrase_rules($t) : $t;
         }, $sentences));
 
         foreach ($templates as $tpl) {
@@ -177,9 +184,11 @@ function paraphrase_variants(string $text, int $limit = 5, array $options = []):
     // Variasi sinonim acak per kandidat
     $randomRounds = $isQueryMode ? 3 : 6;
     for ($i = 0; $i < $randomRounds; $i++) {
-        $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($i, $synonymMap): string {
-            $s = _para_apply_phrase_rules($s);
+        $candidates[] = _para_join_sentences(array_map(static function (string $s) use ($i, $synonymMap, $applyPhraseRules): string {
             $s = _para_apply_replacements($s, true, $i, $synonymMap);
+            if ($applyPhraseRules) {
+                $s = _para_apply_phrase_rules($s);
+            }
             return $s;
         }, $sentences));
     }
